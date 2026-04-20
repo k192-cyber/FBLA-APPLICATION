@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Road to X — AHSFBLA</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0a0a18;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;font-family:monospace}
+h1{color:#f0d060;font-size:15px;letter-spacing:2px;margin-bottom:10px;opacity:0.7}
+#wrap{position:relative;width:680px;max-width:100vw;background:#0f0f1e;border-radius:12px;overflow:hidden;border:1px solid #2a2a4a}
+canvas{display:block;width:100%;image-rendering:pixelated}
+#ui{position:absolute;top:0;left:0;right:0;padding:8px 14px;display:flex;justify-content:space-between;align-items:center;pointer-events:none}
+#lives-d{color:#f87171;font-family:monospace;font-size:13px;font-weight:700}
+#score-d{color:#86efac;font-family:monospace;font-size:13px;font-weight:700}
+#msg{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;background:#0f0f1eee;border:1px solid #333;border-radius:12px;padding:22px 28px;min-width:260px;pointer-events:none}
+#msg h2{font-family:monospace;font-size:20px;font-weight:700;color:#f0d060;margin-bottom:6px}
+#msg p{font-family:monospace;font-size:11px;color:#aaa;margin-bottom:10px;line-height:1.6}
+#msg button{font-family:monospace;font-size:13px;background:#f0d060;color:#0f0f1e;border:none;padding:7px 20px;border-radius:6px;cursor:pointer;pointer-events:all;font-weight:700}
+#msg button:hover{background:#fde68a}
+#hint{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-family:monospace;font-size:10px;color:#444;pointer-events:none}
+#tooltip{position:absolute;bottom:32px;left:50%;transform:translateX(-50%);font-family:monospace;font-size:11px;color:#fde68a;background:#1e1b30cc;padding:4px 10px;border-radius:6px;pointer-events:none;opacity:0;transition:opacity 0.3s;white-space:nowrap}
+footer{color:#333;font-size:11px;margin-top:12px;font-family:monospace}
+</style>
+</head>
+<body>
+<h1>AHSFBLA — ROAD TO X</h1>
+<div id="wrap">
+<canvas id="c"></canvas>
+<div id="ui">
+  <div id="lives-d">LIVES: ♥ ♥ ♥</div>
+  <div id="score-d">STARS: 0 / 5</div>
+</div>
+<div id="msg">
+  <h2>ROAD TO X</h2>
+  <p>Your chapter faces real obstacles.<br>Navigate them. Collect all 5 stars.<br>Reach the X to transform AHSFBLA.</p>
+  <button onclick="startGame()">START</button>
+</div>
+<div id="tooltip"></div>
+<div id="hint">← → move &nbsp;|&nbsp; ↑ W Space jump &nbsp;|&nbsp; dodge obstacles, collect stars, reach X</div>
+</div>
+<footer>AHSFBLA 2026–2027 &nbsp;·&nbsp; X = A new and prepared chapter</footer>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = 680, H = 340;
+canvas.width = W; canvas.height = H;
+
+const GRAVITY = 0.52;
+const JUMP = -11.5;
+const SPEED = 3.6;
+const LEVEL_W = 2200;
+const GY = 306;
+
+let gs, player, platforms, stars, hazards, particles, cam, lives, collected, frame, ttTimer;
+
+const OBSTACLES = [
+  {id:'hatcher',  label:'Mr. Hatcher leaving', short:'Advisor gap!',       color:'#a855f7', w:36, h:50},
+  {id:'lost',     label:'Info getting lost',    short:'Info lost!',         color:'#f97316', w:44, h:32},
+  {id:'confused', label:'Event confusion',      short:'No direction!',      color:'#0ea5e9', w:38, h:38},
+  {id:'unready',  label:'Low readiness',        short:'Unprepared!',        color:'#e11d48', w:42, h:36},
+  {id:'chaos',    label:'Disorganization',      short:'Scheduling chaos!',  color:'#d97706', w:48, h:34},
+];
+
+function buildLevel() {
+  platforms = [
+    {x:0,    y:GY, w:320, h:14, ground:true},
+    {x:330,  y:260,w:110, h:12},
+    {x:480,  y:218,w:90,  h:12},
+    {x:610,  y:180,w:80,  h:12},
+    {x:730,  y:230,w:100, h:12},
+    {x:870,  y:195,w:90,  h:12},
+    {x:1000, y:255,w:120, h:12},
+    {x:1160, y:215,w:100, h:12},
+    {x:1300, y:168,w:80,  h:12},
+    {x:1420, y:218,w:110, h:12},
+    {x:1570, y:255,w:100, h:12},
+    {x:1710, y:200,w:120, h:12},
+    {x:1870, y:245,w:110, h:12},
+    {x:320,  y:GY, w:LEVEL_W-320, h:14, ground:true},
+  ];
+
+  stars = [
+    {x:370, y:238, label:'Prep',   col:'#fde68a'},
+    {x:635, y:158, label:'Comm',   col:'#86efac'},
+    {x:900, y:172, label:'Org',    col:'#93c5fd'},
+    {x:1180,y:193, label:'Unity',  col:'#f9a8d4'},
+    {x:1740,y:178, label:'Growth', col:'#a5f3fc'},
+  ].map(s=>({...s, done:false}));
+
+  hazards = [
+    makeHazard(0, 440,  GY-50,  3,   'patrol'),
+    makeHazard(1, 510,  218-32, 2,   'float'),
+    makeHazard(2, 750,  GY-38,  2.5, 'patrol'),
+    makeHazard(3, 1020, GY-36,  3,   'patrol'),
+    makeHazard(4, 1200, GY-34,  3.5, 'patrol'),
+    makeHazard(0, 1310, 168-50, 2,   'float'),
+    makeHazard(2, 1590, GY-38,  3,   'patrol'),
+    makeHazard(3, 1730, 200-36, 2,   'patrol'),
+    makeHazard(1, 1900, GY-32,  3,   'patrol'),
+  ];
+
+  particles = [];
+  cam = {x:0};
+  frame = 0;
+}
+
+function makeHazard(typeIdx, x, y, speed, mode) {
+  const t = OBSTACLES[typeIdx];
+  return {
+    ...t, x, y, ox:x, speed, mode,
+    vx: speed * (Math.random()<0.5?1:-1),
+    range: 80 + Math.random()*40,
+    floatBase: y, floatAmp: 8+Math.random()*8, floatSpeed:0.04+Math.random()*0.02,
+    phase: Math.random()*Math.PI*2
+  };
+}
+
+function resetPlayer() {
+  player = {x:50, y:GY-26, w:18, h:24, vx:0, vy:0, ground:false, dir:1, inv:0};
+}
+
+function startGame() {
+  document.getElementById('msg').style.display='none';
+  lives=3; collected=0; gs='play';
+  buildLevel(); resetPlayer(); updateUI();
+  if(window._raf) cancelAnimationFrame(window._raf);
+  loop();
+}
+
+function updateUI() {
+  document.getElementById('lives-d').textContent = 'LIVES: '+'♥ '.repeat(lives)+'♡ '.repeat(Math.max(0,3-lives)).trim();
+  document.getElementById('score-d').textContent  = 'STARS: '+collected+' / 5';
+}
+
+const keys={};
+document.addEventListener('keydown',e=>{
+  keys[e.key]=true;
+  if([' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) e.preventDefault();
+});
+document.addEventListener('keyup',e=>{ keys[e.key]=false; });
+
+function overlap(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;}
+
+function update() {
+  if(gs!=='play') return;
+  frame++;
+
+  const left  = keys['ArrowLeft'] ||keys['a']||keys['A'];
+  const right = keys['ArrowRight']||keys['d']||keys['D'];
+  const jump  = keys['ArrowUp']   ||keys['w']||keys['W']||keys[' '];
+
+  if(left)       { player.vx=-SPEED; player.dir=-1; }
+  else if(right) { player.vx= SPEED; player.dir= 1; }
+  else             player.vx*=0.75;
+
+  if(jump && player.ground) { player.vy=JUMP; player.ground=false; }
+  player.vy += GRAVITY;
+  player.x  += player.vx;
+  player.y  += player.vy;
+  player.ground = false;
+
+  for(const p of platforms) {
+    if(overlap(player,p)) {
+      const inBottom=(player.y+player.h)-p.y;
+      const inTop=p.y+p.h-player.y;
+      const inRight=(player.x+player.w)-p.x;
+      const inLeft=p.x+p.w-player.x;
+      const minY=Math.min(inBottom,inTop);
+      const minX=Math.min(inRight,inLeft);
+      if(minY<=minX) {
+        if(inBottom<inTop) { player.y=p.y-player.h; player.vy=0; player.ground=true; }
+        else               { player.y=p.y+p.h; player.vy=Math.abs(player.vy)*0.2; }
+      } else {
+        if(inRight<inLeft) { player.x=p.x-player.w; player.vx=0; }
+        else               { player.x=p.x+p.w; player.vx=0; }
+      }
+    }
+  }
+
+  player.x=Math.max(0,Math.min(LEVEL_W-player.w,player.x));
+  if(player.y > H+80) hitPlayer();
+  if(player.inv>0) player.inv--;
+
+  for(const h of hazards) {
+    if(h.mode==='patrol') {
+      h.x+=h.vx;
+      if(h.x>h.ox+h.range||h.x<h.ox-h.range) h.vx*=-1;
+    } else {
+      h.y=h.floatBase+Math.sin(frame*h.floatSpeed+h.phase)*h.floatAmp;
+      h.x+=h.vx;
+      if(h.x>h.ox+h.range||h.x<h.ox-h.range) h.vx*=-1;
+    }
+    if(player.inv===0 && overlap(player,h)) {
+      showTooltip(h.label);
+      hitPlayer();
+    }
+  }
+
+  for(const s of stars) {
+    if(!s.done && Math.hypot(player.x+player.w/2-s.x, player.y+player.h/2-s.y)<18) {
+      s.done=true; collected++;
+      spawnParticles(s.x,s.y,s.col,14);
+      updateUI();
+    }
+  }
+
+  const xg={x:2120,y:215,w:40,h:50};
+  if(collected===5 && overlap(player,xg)) { gs='won'; showEnd(true); }
+
+  particles=particles.filter(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=0.18;p.life--;return p.life>0;});
+  cam.x += (player.x - W/3 - cam.x)*0.1;
+  cam.x = Math.max(0,Math.min(LEVEL_W-W,cam.x));
+
+  if(ttTimer>0){ttTimer--;if(ttTimer===0)document.getElementById('tooltip').style.opacity=0;}
+}
+
+function hitPlayer() {
+  lives--; updateUI();
+  spawnParticles(player.x+player.w/2, player.y+player.h/2, '#f87171', 12);
+  if(lives<=0) { gs='dead'; showEnd(false); }
+  else { resetPlayer(); player.inv=90; }
+}
+
+function showTooltip(label) {
+  const el=document.getElementById('tooltip');
+  el.textContent='⚠ '+label;
+  el.style.opacity=1;
+  ttTimer=80;
+}
+
+function spawnParticles(x,y,col,n) {
+  for(let i=0;i<n;i++) {
+    const a=Math.random()*Math.PI*2, s=1.5+Math.random()*3;
+    particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-1.5,life:25+Math.random()*20,col,r:2+Math.random()*3});
+  }
+}
+
+function draw() {
+  ctx.clearRect(0,0,W,H);
+  drawBg();
+  ctx.save();
+  ctx.translate(-Math.round(cam.x),0);
+  for(const p of platforms) drawPlat(p);
+  drawXGoal();
+  for(const h of hazards) drawHazard(h);
+  for(const s of stars) if(!s.done) drawStar(s);
+  drawPlayer();
+  ctx.restore();
+  for(const p of particles) {
+    ctx.save(); ctx.globalAlpha=p.life/45;
+    ctx.fillStyle=p.col; ctx.beginPath();
+    ctx.arc(p.x-cam.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawBg() {
+  ctx.fillStyle='#0f0f1e'; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#1a1a35';
+  for(let i=0;i<6;i++) {
+    const cx=((i*240+frame*0.06)%(W+100))-50;
+    ctx.beginPath(); ctx.ellipse(cx,55+i*12,50+i*8,22+i*4,0,0,Math.PI*2); ctx.fill();
+  }
+  ctx.fillStyle='#f0d060';
+  [[40,18],[130,8],[270,22],[420,12],[560,20],[650,8],[180,35],[370,30],[500,40]].forEach(([sx,sy])=>{ctx.fillRect(sx,sy,2,2);});
+}
+
+function drawPlat(p) {
+  if(p.ground) {
+    ctx.fillStyle='#1e1e4a'; ctx.fillRect(p.x,p.y,p.w,p.h);
+    ctx.fillStyle='#2e2e6a'; ctx.fillRect(p.x,p.y,p.w,3);
+  } else {
+    ctx.fillStyle='#3d3d8a';
+    ctx.beginPath(); ctx.roundRect(p.x,p.y,p.w,p.h,4); ctx.fill();
+    ctx.fillStyle='#6060cc'; ctx.fillRect(p.x+4,p.y,p.w-8,3);
+  }
+}
+
+function drawHazard(h) {
+  ctx.save();
+  ctx.translate(h.x+h.w/2, h.y+h.h/2);
+  const wobble=Math.sin(frame*0.12+h.phase)*2;
+  ctx.translate(wobble,0);
+  ctx.fillStyle=h.color+'44';
+  ctx.beginPath(); ctx.ellipse(0,0,h.w/2+8,h.h/2+8,0,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=h.color;
+  ctx.beginPath(); ctx.roundRect(-h.w/2,-h.h/2,h.w,h.h,6); ctx.fill();
+  ctx.fillStyle='#ffffff';
+  ctx.font='bold 7px monospace';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  const words=h.short.replace('!','').split(' ');
+  if(words.length===1)      { ctx.fillText(words[0],0,0); }
+  else if(words.length===2) { ctx.fillText(words[0],0,-5); ctx.fillText(words[1],0,5); }
+  else                      { ctx.fillText(words.slice(0,2).join(' '),0,-5); ctx.fillText(words.slice(2).join(' '),0,5); }
+  ctx.fillStyle='#fff'; ctx.font='11px monospace';
+  ctx.fillText('✕',0,h.h/2+12);
+  ctx.restore();
+}
+
+function drawStar(s) {
+  ctx.save();
+  ctx.translate(s.x,s.y);
+  const pulse=Math.sin(frame*0.09+s.x*0.01);
+  ctx.fillStyle=s.col+'44';
+  ctx.beginPath(); ctx.arc(0,0,16+pulse*3,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle=s.col;
+  drawStarPts(0,0,10+pulse,5);
+  ctx.fillStyle='#0f0f1e';
+  ctx.font='bold 7px monospace';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(s.label,0,0);
+  ctx.restore();
+}
+
+function drawStarPts(cx,cy,r,pts) {
+  ctx.beginPath();
+  for(let i=0;i<pts*2;i++) {
+    const a=(i*Math.PI/pts)-Math.PI/2;
+    const rad=i%2===0?r:r*0.42;
+    i===0?ctx.moveTo(cx+Math.cos(a)*rad,cy+Math.sin(a)*rad):ctx.lineTo(cx+Math.cos(a)*rad,cy+Math.sin(a)*rad);
+  }
+  ctx.closePath(); ctx.fill();
+}
+
+function drawXGoal() {
+  const gx=2120,gy=215,gw=40,gh=50;
+  const unlocked=collected===5;
+  ctx.save();
+  if(unlocked) {
+    ctx.fillStyle='#ff444433';
+    ctx.beginPath(); ctx.arc(gx+gw/2,gy+gh/2,38+Math.sin(frame*0.1)*6,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#ff4444';
+  } else {
+    ctx.globalAlpha=0.4; ctx.fillStyle='#555';
+  }
+  ctx.font='bold 52px monospace';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('X',gx+gw/2,gy+gh/2);
+  ctx.globalAlpha=1;
+  ctx.font='8px monospace';
+  ctx.fillStyle=unlocked?'#fde68a':'#888';
+  ctx.fillText(unlocked?'A new chapter':'collect all stars',gx+gw/2,gy+gh+14);
+  ctx.restore();
+}
+
+function drawPlayer() {
+  if(player.inv>0 && Math.floor(player.inv/6)%2===0) return;
+  const {x,y,w,h,dir}=player;
+  const bob=player.ground?Math.sin(frame*0.28)*1.2:0;
+  ctx.save();
+  ctx.translate(x+w/2,y+h/2+bob);
+  ctx.scale(dir,1);
+  ctx.fillStyle='#f0d060';
+  ctx.beginPath(); ctx.roundRect(-w/2,-h/2,w,h,5); ctx.fill();
+  ctx.fillStyle='#0f0f1e';
+  ctx.fillRect(-4,-h/2+5,4,4); ctx.fillRect(2,-h/2+5,4,4);
+  ctx.fillStyle='#fff';
+  ctx.fillRect(-3,-h/2+6,2,2); ctx.fillRect(3,-h/2+6,2,2);
+  ctx.fillStyle='#c8a800';
+  ctx.font='bold 6px monospace'; ctx.textAlign='center';
+  ctx.fillText('YOU',0,h/2-4);
+  ctx.restore();
+}
+
+function showEnd(win) {
+  const msg=document.getElementById('msg');
+  if(win) {
+    msg.innerHTML=`<h2 style="color:#f0d060">X MARKS THE SPOT!</h2><p style="color:#86efac">You navigated every obstacle —<br>advisor loss, confusion, poor comms,<br>low readiness, chaos — and won.<br><br>AHSFBLA is ready.</p><button onclick="startGame()">PLAY AGAIN</button>`;
+  } else {
+    msg.innerHTML=`<h2 style="color:#f87171">OVERWHELMED</h2><p>The chapter's obstacles got the better of you.<br>But officers get back up.</p><button onclick="startGame()">TRY AGAIN</button>`;
+  }
+  msg.style.display='block';
+}
+
+function loop() { window._raf=requestAnimationFrame(loop); update(); draw(); }
+</script>
+</body>
+</html>
